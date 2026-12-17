@@ -256,7 +256,7 @@ export async function obtenerDatosPantalla(
   const [respuestaTorneo, respuestaEdicion] = await Promise.all([
     supabaseAdmin
       .from("torneos")
-      .select("id,nombre,deporte,banner")
+      .select("id,nombre,deporte,banner,logo")
       .eq("id", torneoID)
       .eq("activo", true)
       .maybeSingle(),
@@ -741,8 +741,9 @@ export async function obtenerDatosPantalla(
       deporte: torneoDB.deporte ?? null,
 
       banner: torneoDB.banner ?? null,
-    },
 
+      logo: torneoDB.logo ?? null,
+    },
     edicion: {
       id: edicionDB.id,
 
