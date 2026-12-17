@@ -1,0 +1,807 @@
+---
+import LayoutPantalla from "../../layouts/LayoutPantalla.astro";
+
+import Pantalla from "@components/pantalla/Pantalla";
+
+import {
+  CONFIGURACION_PANTALLA_DEFAULT,
+} from "../../const/Pantalla";
+
+import {
+  obtenerDatosPantalla,
+} from "@utils/pantalla/datosPantalla";
+
+import {
+  normalizarEstadoEdicion,
+} from "@utils/torneosPublicos";
+
+import {
+  supabaseAdmin,
+} from "@utils/supabase";
+
+import type {
+  DatosPantalla,
+} from "@components/pantalla/tipos";
+
+export const prerender = false;
+
+// ============================================================
+// TIPOS
+// ============================================================
+
+type TorneoSelector = {
+  id: string;
+  nombre: string | null;
+  deporte: string | null;
+};
+
+type EdicionSelector = {
+  id: string;
+  torneo_id: string;
+  nombre: string | null;
+  estado: string | null;
+  fecha_inicio: string | null;
+  fecha_fin: string | null;
+  sede: string | null;
+};
+
+type OpcionSelector = EdicionSelector & {
+  torneo: TorneoSelector;
+};
+
+// ============================================================
+// PARÁMETROS
+// ============================================================
+
+const edicionID =
+  Astro.url.searchParams
+    .get("edicionID")
+    ?.trim()
+    .toLowerCase() ?? "";
+
+const UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const modoSelector = !edicionID;
+
+// ============================================================
+// ESTADOS PERMITIDOS
+// ============================================================
+
+const ESTADOS_PERMITIDOS = [
+  "ACTIVA",
+  "ACTIVO",
+  "ACTIU",
+  "BORRADOR",
+  "ESBORRANY",
+  "EN_PREPARACIO",
+  "EN_PREPARACION",
+];
+
+function normalizarEstadoSelector(
+  estado: string | null,
+): string {
+  return normalizarEstadoEdicion(estado)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+function esEdicionDisponible(
+  estado: string | null,
+): boolean {
+  return ESTADOS_PERMITIDOS.includes(
+    normalizarEstadoSelector(estado),
+  );
+}
+
+function esEdicionActiva(
+  estado: string | null,
+): boolean {
+  return [
+    "ACTIVA",
+    "ACTIVO",
+    "ACTIU",
+  ].includes(
+    normalizarEstadoSelector(estado),
+  );
+}
+
+function obtenerNombreEstado(
+  estado: string | null,
+): string {
+  return esEdicionActiva(estado)
+    ? "En curs"
+    : "En preparació";
+}
+
+// ============================================================
+// FORMATO DE FECHAS
+// ============================================================
+
+function formatearFecha(
+  fecha: string | null,
+): string {
+  if (!fecha) {
+    return "";
+  }
+
+  const valor = new Date(fecha);
+
+  if (Number.isNaN(valor.getTime())) {
+    return "";
+  }
+
+  return new Intl.DateTimeFormat("ca-ES", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "Europe/Madrid",
+  }).format(valor);
+}
+
+function obtenerFechas(
+  inicio: string | null,
+  fin: string | null,
+): string {
+  const fechaInicio = formatearFecha(inicio);
+  const fechaFin = formatearFecha(fin);
+
+  if (
+    fechaInicio &&
+    fechaFin &&
+    fechaInicio !== fechaFin
+  ) {
+    return `${fechaInicio} – ${fechaFin}`;
+  }
+
+  return fechaInicio || fechaFin;
+}
+
+// ============================================================
+// ESTADO DE LA PÁGINA
+// ============================================================
+
+let datos: DatosPantalla | null = null;
+
+let opciones: OpcionSelector[] = [];
+
+let error: string | null = null;
+
+// ============================================================
+// CARGAR SELECTOR
+// ============================================================
+
+if (modoSelector) {
+  try {
+    // ========================================================
+    // OBTENER TORNEOS ACTIVOS
+    // ========================================================
+
+    const {
+      data: torneosData,
+      error: errorTorneos,
+    } = await supabaseAdmin
+      .from("torneos")
+      .select("id,nombre,deporte,banner,logo")
+      .eq("activo", true)
+      .order("nombre");
+
+    if (errorTorneos) {
+      throw errorTorneos;
+    }
+
+    const torneos =
+      (torneosData ?? []) as TorneoSelector[];
+
+    const mapaTorneos = new Map(
+      torneos.map((torneo) => [
+        torneo.id,
+        torneo,
+      ]),
+    );
+
+    const torneosIDs = torneos.map(
+      (torneo) => torneo.id,
+    );
+
+    // ========================================================
+    // OBTENER EDICIONES
+    // ========================================================
+
+    if (torneosIDs.length > 0) {
+      const {
+        data: edicionesData,
+        error: errorEdiciones,
+      } = await supabaseAdmin
+        .from("ediciones")
+        .select(
+          "id,torneo_id,nombre,estado,fecha_inicio,fecha_fin,sede",
+        )
+        .in("torneo_id", torneosIDs)
+        .order("fecha_inicio", {
+          ascending: true,
+          nullsFirst: false,
+        });
+
+      if (errorEdiciones) {
+        throw errorEdiciones;
+      }
+
+      const ediciones =
+        (edicionesData ?? []) as EdicionSelector[];
+
+      // ======================================================
+      // FILTRAR EDICIONES DISPONIBLES
+      // ======================================================
+      //
+      // El estado se normaliza mediante código.
+      // No se filtra directamente desde Supabase para evitar
+      // incompatibilidades entre mayúsculas y minúsculas.
+      //
+      // ======================================================
+
+      opciones = ediciones
+        .flatMap((edicion): OpcionSelector[] => {
+          const torneo = mapaTorneos.get(
+            edicion.torneo_id,
+          );
+
+          if (!torneo) {
+            return [];
+          }
+
+          if (!esEdicionDisponible(edicion.estado)) {
+            return [];
+          }
+
+          return [
+            {
+              ...edicion,
+              torneo,
+            },
+          ];
+        })
+
+        // ====================================================
+        // ORDENAR EDICIONES
+        // ====================================================
+
+        .sort((a, b) => {
+          const prioridadA =
+            esEdicionActiva(a.estado) ? 0 : 1;
+
+          const prioridadB =
+            esEdicionActiva(b.estado) ? 0 : 1;
+
+          return (
+            prioridadA - prioridadB ||
+
+            (a.fecha_inicio ?? "9999")
+              .localeCompare(
+                b.fecha_inicio ?? "9999",
+              ) ||
+
+            (a.torneo.nombre ?? "")
+              .localeCompare(
+                b.torneo.nombre ?? "",
+                "ca",
+              )
+          );
+        });
+    }
+  } catch (excepcion) {
+    console.error(
+      "[PANTALLA] Error carregant les edicions:",
+      excepcion,
+    );
+
+    error =
+      "No s'han pogut carregar les edicions disponibles.";
+
+    Astro.response.status = 500;
+  }
+
+// ============================================================
+// VALIDAR EDICIÓN SELECCIONADA
+// ============================================================
+
+} else if (!UUID.test(edicionID)) {
+  error =
+    "L'identificador de l'edició no és vàlid.";
+
+  Astro.response.status = 400;
+
+// ============================================================
+// CARGAR PROYECCIÓN
+// ============================================================
+
+} else {
+  try {
+    // ========================================================
+    // OBTENER EDICIÓN
+    // ========================================================
+
+    const {
+      data: edicion,
+      error: errorEdicion,
+    } = await supabaseAdmin
+      .from("ediciones")
+      .select("id,torneo_id,estado")
+      .eq("id", edicionID)
+      .maybeSingle();
+
+    if (errorEdicion) {
+      throw errorEdicion;
+    }
+
+    // ========================================================
+    // COMPROBAR DISPONIBILIDAD
+    // ========================================================
+
+    if (
+      !edicion?.torneo_id ||
+      !esEdicionDisponible(edicion.estado)
+    ) {
+      error =
+        "Aquesta edició no està disponible per a la projecció.";
+
+      Astro.response.status = 404;
+    } else {
+      // ======================================================
+      // CARGAR DATOS DE LA PANTALLA
+      // ======================================================
+
+      datos = await obtenerDatosPantalla(
+        edicion.torneo_id,
+        edicionID,
+      );
+
+      if (!datos) {
+        error =
+          "No s'han pogut trobar les dades de l'edició.";
+
+        Astro.response.status = 404;
+      }
+    }
+  } catch (excepcion) {
+    console.error(
+      "[PANTALLA] Error carregant l'edició:",
+      excepcion,
+    );
+
+    error =
+      "No s'han pogut carregar les dades de la competició.";
+
+    Astro.response.status = 500;
+  }
+}
+
+// ============================================================
+// CABECERAS
+// ============================================================
+
+Astro.response.headers.set(
+  "Cache-Control",
+  "private, no-store",
+);
+
+// ============================================================
+// TÍTULO
+// ============================================================
+
+const titulo = datos
+  ? `${datos.torneo.nombre} | Pantalla`
+  : "Pantalla de competició | Esports IES Calvià";
+---
+
+<LayoutPantalla title={titulo}>
+  {
+    datos ? (
+      /* ======================================================
+         PROYECCIÓN
+      ====================================================== */
+
+      <Pantalla
+        client:load
+        datosIniciales={datos}
+        configuracion={CONFIGURACION_PANTALLA_DEFAULT}
+        logo={datos.torneo.logo}
+      />
+    ) : (
+      /* ======================================================
+         SELECTOR DE EDICIONES
+      ====================================================== */
+
+      <main
+        class="
+          fixed
+          inset-0
+          overflow-y-auto
+          bg-[#0B1C30]
+          text-white
+        "
+      >
+        <!-- Línea superior -->
+
+        <div class="h-1.5 w-full bg-[#14B8A6]" />
+
+        <div
+          class="
+            mx-auto
+            flex
+            min-h-[calc(100dvh-6px)]
+            w-full
+            max-w-3xl
+            flex-col
+            px-6
+            py-12
+            sm:px-10
+            sm:py-16
+          "
+        >
+          <!-- CABECERA -->
+
+          <header
+            class="
+              mb-12
+              flex
+              flex-col
+              items-center
+              gap-4
+              text-center
+            "
+          >
+            <img
+              src="/favicon.svg"
+              alt="Esports IES Calvià"
+              class="mb-2 h-20 w-20 object-contain"
+            />
+
+            <span
+              class="
+                text-sm
+                font-bold
+                uppercase
+                tracking-[0.25em]
+                text-[#5EEAD4]
+              "
+            >
+              Esports IES Calvià
+            </span>
+
+            <h1
+              class="
+                text-3xl
+                font-extrabold
+                tracking-tight
+                sm:text-4xl
+              "
+            >
+              Pantalla de competició
+            </h1>
+
+            <p class="text-base text-[#B5CAD5]">
+              Selecciona l'edició que vols projectar
+            </p>
+          </header>
+
+          <!-- ERROR -->
+
+          {error ? (
+            <section
+              class="
+                rounded-2xl
+                border
+                border-[#294A5C]
+                bg-[#17354B]
+                p-8
+                text-center
+              "
+            >
+              <h2 class="mb-3 text-xl font-bold">
+                No s'ha pogut carregar la pantalla
+              </h2>
+
+              <p class="text-[#B5CAD5]">
+                {error}
+              </p>
+
+              <a
+                href="/pantalla"
+                class="
+                  mt-6
+                  inline-flex
+                  rounded-lg
+                  bg-[#0F766E]
+                  px-6
+                  py-3
+                  font-semibold
+                  hover:bg-[#115E59]
+                "
+              >
+                Tornar al selector
+              </a>
+            </section>
+          ) : opciones.length > 0 ? (
+            /* =================================================
+               LISTADO DE EDICIONES
+            ================================================= */
+
+            <section class="flex flex-col gap-4">
+              <div
+                class="
+                  mb-1
+                  flex
+                  items-center
+                  justify-between
+                "
+              >
+                <h2
+                  class="
+                    text-sm
+                    font-bold
+                    uppercase
+                    tracking-wider
+                    text-[#B5CAD5]
+                  "
+                >
+                  Edicions disponibles
+                </h2>
+
+                <span class="text-sm text-[#99B6C8]">
+                  {opciones.length}
+                </span>
+              </div>
+
+              {opciones.map((edicion) => {
+                const activa = esEdicionActiva(
+                  edicion.estado,
+                );
+
+                const fechas = obtenerFechas(
+                  edicion.fecha_inicio,
+                  edicion.fecha_fin,
+                );
+
+                const colorEstado = activa
+                  ? "#5EEAD4"
+                  : "#FBBF24";
+
+                return (
+                  <a
+                    href={`/pantalla?edicionID=${encodeURIComponent(edicion.id)}`}
+                    class="
+                      group
+                      flex
+                      items-center
+                      gap-5
+                      rounded-2xl
+                      border
+                      border-[#294A5C]
+                      bg-[#17354B]
+                      p-5
+                      transition-colors
+                      hover:border-[#14B8A6]
+                      hover:bg-[#1C3B50]
+                      focus-visible:outline-2
+                      focus-visible:outline-[#14B8A6]
+                      sm:p-6
+                    "
+                  >
+                    <!-- ICONO -->
+
+                    <div
+                      class="
+                        flex
+                        h-14
+                        w-14
+                        shrink-0
+                        items-center
+                        justify-center
+                        rounded-xl
+                        bg-[#0F766E]/20
+                        text-[#5EEAD4]
+                        sm:h-16
+                        sm:w-16
+                      "
+                    >
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        width="30"
+                        height="30"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.7"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <rect
+                          x="2"
+                          y="3"
+                          width="20"
+                          height="14"
+                          rx="2"
+                        />
+                        <path d="M12 17v4" />
+                        <path d="M8 21h8" />
+                        <path d="m10 7 5 3-5 3z" />
+                      </svg>
+                    </div>
+
+                    <!-- INFORMACIÓN -->
+
+                    <div class="min-w-0 flex-1">
+                      <p
+                        class="
+                          mb-1
+                          text-sm
+                          font-medium
+                          text-[#B5CAD5]
+                        "
+                      >
+                        {edicion.torneo.nombre ?? "Torneig"}
+                      </p>
+
+                      <h3
+                        class="
+                          break-words
+                          text-xl
+                          font-bold
+                          sm:text-2xl
+                        "
+                      >
+                        {edicion.nombre ?? "Edició"}
+                      </h3>
+
+                      <div
+                        class="
+                          mt-3
+                          flex
+                          flex-wrap
+                          items-center
+                          gap-x-4
+                          gap-y-2
+                        "
+                      >
+                        <!-- ESTADO -->
+
+                        <span
+                          class="
+                            inline-flex
+                            items-center
+                            gap-2
+                            text-sm
+                            font-semibold
+                          "
+                          style={{
+                            color: colorEstado,
+                          }}
+                        >
+                          <span
+                            class="h-2 w-2 rounded-full"
+                            style={{
+                              backgroundColor: colorEstado,
+                            }}
+                          />
+
+                          {obtenerNombreEstado(edicion.estado)}
+                        </span>
+
+                        <!-- FECHA -->
+
+                        {fechas && (
+                          <span
+                            class="
+                              text-sm
+                              text-[#B5CAD5]
+                            "
+                          >
+                            {fechas}
+                          </span>
+                        )}
+                      </div>
+
+                      {edicion.sede && (
+                        <p
+                          class="
+                            mt-2
+                            text-sm
+                            text-[#99B6C8]
+                          "
+                        >
+                          {edicion.sede}
+                        </p>
+                      )}
+                    </div>
+
+                    <!-- ACCESO -->
+
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      width="24"
+                      height="24"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      class="
+                        shrink-0
+                        text-[#5EEAD4]
+                        transition-transform
+                        group-hover:translate-x-1
+                      "
+                      aria-hidden="true"
+                    >
+                      <path d="M5 12h14" />
+                      <path d="m12 5 7 7-7 7" />
+                    </svg>
+                  </a>
+                );
+              })}
+            </section>
+          ) : (
+            /* =================================================
+               SIN EDICIONES
+            ================================================= */
+
+            <section
+              class="
+                rounded-2xl
+                border
+                border-[#294A5C]
+                bg-[#17354B]
+                p-10
+                text-center
+              "
+            >
+              <h2 class="mb-3 text-xl font-bold">
+                No hi ha edicions disponibles
+              </h2>
+
+              <p class="text-[#B5CAD5]">
+                Les edicions actives o en preparació
+                apareixeran en aquesta pantalla.
+              </p>
+
+              <a
+                href="/pantalla"
+                class="
+                  mt-6
+                  inline-flex
+                  rounded-lg
+                  bg-[#0F766E]
+                  px-6
+                  py-3
+                  font-semibold
+                  hover:bg-[#115E59]
+                "
+              >
+                Actualitzar
+              </a>
+            </section>
+          )}
+
+          <!-- FOOTER DEL SELECTOR -->
+
+          <footer
+            class="
+              mt-auto
+              pt-12
+              text-center
+            "
+          >
+            <div class="mb-6 h-px bg-[#294A5C]" />
+
+            <p class="text-xs text-[#99B6C8]">
+              Esports IES Calvià · Sistema de projecció
+            </p>
+          </footer>
+        </div>
+      </main>
+    )
+  }
+</LayoutPantalla>

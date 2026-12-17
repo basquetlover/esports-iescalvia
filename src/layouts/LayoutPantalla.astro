@@ -1,0 +1,109 @@
+---
+import "../global.css";
+
+interface Props {
+  title?: string;
+}
+
+const {
+  title = "Pantalla",
+} = Astro.props;
+
+const tituloCompleto =
+  `${title} | Esports IES Calvià`;
+---
+
+<!doctype html>
+<html lang="ca" class="oscuro">
+  <head>
+    <meta charset="UTF-8" />
+
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1"
+    />
+
+    <meta
+      name="generator"
+      content={Astro.generator}
+    />
+
+    <meta
+      name="robots"
+      content="noindex, nofollow"
+    />
+
+    <meta
+      name="theme-color"
+      content="#0B1C30"
+    />
+
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="any"
+      href="/logo-temporal.png"
+    />
+
+    <link
+      rel="preconnect"
+      href="https://fonts.googleapis.com"
+    />
+
+    <link
+      rel="preconnect"
+      href="https://fonts.gstatic.com"
+      crossorigin
+    />
+
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist:ital,wght@0,100..900;1,100..900&display=swap"
+      rel="stylesheet"
+    />
+
+    <title>{tituloCompleto}</title>
+  </head>
+
+  <body
+    class="m-0 h-screen w-screen overflow-hidden bg-black"
+  >
+    <slot />
+  </body>
+</html>
+
+<style is:global>
+  html,
+  body {
+    width: 100%;
+    height: 100%;
+
+    margin: 0;
+    padding: 0;
+
+    overflow: hidden;
+
+    background: #000000;
+
+    overscroll-behavior: none;
+  }
+
+  .pantalla-led,
+  .pantalla-led *,
+  .pantalla-led *::before,
+  .pantalla-led *::after {
+    box-sizing: border-box;
+
+    transition-duration: 0s;
+
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pantalla-led {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .pantalla-led img {
+    -webkit-user-drag: none;
+  }
+</style>
